@@ -1,0 +1,2 @@
+This update replaces the A1 starter README with a cloud-only multi-user deployment architecture and adds deployment contracts/checklists.
+Extract this ZIP into the existing DēGlitch AI training project root with overwrite enabled. It updates only files under deglitch_assistant_model_v0_1/README.md and adds deployment/cloud/*.md. It does not edit the Flutter app, DigitalOcean server, model code, training data or secrets.

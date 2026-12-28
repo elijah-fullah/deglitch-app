@@ -1,0 +1,14 @@
+feature,importance
+numeric__historical_quality_24h,0.2939532857072654
+activity__activity_Gaming,0.19828894292481802
+numeric__packet_loss_pct,0.13710443752176263
+numeric__jitter_ms,0.10283981815835472
+numeric__available_bandwidth_mbps,0.06590331249505975
+numeric__latency_ms,0.058397119121785336
+activity__activity_Browsing,0.05379971190154188
+activity__activity_Video Call,0.04826796412625907
+activity__activity_Streaming,0.02204554125539778
+numeric__server_load_pct,0.01857295273958141
+activity__activity_Development,0.0002844761400403096
+activity__activity_Studying,0.00027463808704280884
+activity__activity_Travel,0.00026779982109082894

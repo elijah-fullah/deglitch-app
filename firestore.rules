@@ -1,0 +1,507 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -----------------------------------------------------------------------
+    // Shared ownership helpers
+    // -----------------------------------------------------------------------
+    function dgSignedIn() {
+      return request.auth != null;
+    }
+
+    // DēGlitch legacy user profiles may use an auto-generated document ID.
+    // The immutable Firebase Authentication UID is stored in users/{id}.id.
+    function dgOwnsProfile(userDocId) {
+      return dgSignedIn()
+        && exists(/databases/$(database)/documents/users/$(userDocId))
+        && get(/databases/$(database)/documents/users/$(userDocId)).data.id
+             == request.auth.uid;
+    }
+
+    function dgValidActivity(value) {
+      return value in [
+        'Gaming',
+        'Video Call',
+        'Streaming',
+        'Studying',
+        'Development',
+        'Browsing',
+        'Travel',
+        'Custom'
+      ];
+    }
+
+    // -----------------------------------------------------------------------
+    // Existing application service configuration (preserved)
+    // -----------------------------------------------------------------------
+    match /app_config/{documentId} {
+      allow get: if dgSignedIn()
+        && documentId == 'service_endpoints';
+
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // User profiles and owner-scoped application data
+    // -----------------------------------------------------------------------
+    match /users/{userDocId} {
+
+      // Preserve the existing profile ownership rule. The matching query in
+      // Flutter must include .where('id', isEqualTo: currentUser.uid).
+      allow get, list: if dgSignedIn()
+        && resource.data.id == request.auth.uid;
+
+      // Preserve the existing registration restrictions. A client cannot
+      // register itself as admin or super.
+      allow create: if dgSignedIn()
+        && request.resource.data.id == request.auth.uid
+        && request.resource.data.role == 'user'
+        && request.resource.data.status == 'active'
+        && request.resource.data.accountType == 'free'
+        && request.resource.data.isDeleted == false;
+
+      // Preserve the existing Account Information field restrictions.
+      allow update: if dgSignedIn()
+        && resource.data.id == request.auth.uid
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.accountType == resource.data.accountType
+        && request.resource.data.isDeleted == resource.data.isDeleted
+        && request.resource.data.diff(resource.data)
+             .affectedKeys()
+             .hasOnly([
+               'firstName',
+               'lastName',
+               'phone',
+               'country',
+               'pic',
+               'updatedAt'
+             ])
+        && request.resource.data.firstName is string
+        && request.resource.data.firstName.size() > 0
+        && request.resource.data.lastName is string
+        && request.resource.data.lastName.size() > 0
+        && request.resource.data.country is string
+        && request.resource.data.country.size() > 0
+        && (
+          request.resource.data.phone == null
+          || request.resource.data.phone is string
+        )
+        && (
+          !('pic' in request.resource.data.keys())
+          || request.resource.data.pic == null
+          || (request.resource.data.pic is string
+              && request.resource.data.pic.size() <= 2048)
+        )
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedAt == request.time;
+
+      // Account deletion remains a trusted-process operation.
+      allow delete: if false;
+
+      // ---------------------------------------------------------------------
+      // User preferences
+      // ---------------------------------------------------------------------
+      match /preferences/{preferenceId} {
+        // Screens read a known preference document. Collection listing is not
+        // required by the app and remains disabled.
+        allow get: if dgOwnsProfile(userDocId)
+          && preferenceId in [
+            'connectivity',
+            'app',
+            'security_privacy'
+          ];
+        allow list: if false;
+
+        // Connectivity / Activity Preferences.
+        // activityWasDeclared is optional for backward compatibility with
+        // previously saved documents; new app versions write it as a boolean.
+        allow create, update: if dgOwnsProfile(userDocId)
+          && preferenceId == 'connectivity'
+          && request.resource.data.keys().hasAll([
+            'schemaVersion',
+            'activity',
+            'preferLowLatency',
+            'preferStability',
+            'allowBackgroundChecks',
+            'adaptiveRecommendations',
+            'updatedAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'schemaVersion',
+            'activity',
+            'activityWasDeclared',
+            'preferLowLatency',
+            'preferStability',
+            'allowBackgroundChecks',
+            'adaptiveRecommendations',
+            'selectedNetworkProfileId',
+            'updatedAt'
+          ])
+          && request.resource.data.schemaVersion == 1
+          && (
+            !('selectedNetworkProfileId' in request.resource.data.keys())
+            || (request.resource.data.selectedNetworkProfileId is string
+                && request.resource.data.selectedNetworkProfileId.size() <= 200)
+          )
+          && dgValidActivity(request.resource.data.activity)
+          && (
+            !('activityWasDeclared' in request.resource.data.keys())
+            || request.resource.data.activityWasDeclared is bool
+          )
+          && request.resource.data.preferLowLatency is bool
+          && request.resource.data.preferStability is bool
+          && request.resource.data.allowBackgroundChecks is bool
+          && request.resource.data.adaptiveRecommendations is bool
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedAt == request.time;
+
+        // More screen / application preferences.
+        allow create, update: if dgOwnsProfile(userDocId)
+          && preferenceId == 'app'
+          && request.resource.data.keys().hasAll([
+            'autoConnect',
+            'liteMode',
+            'dataSaver',
+            'schemaVersion',
+            'updatedAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'autoConnect',
+            'liteMode',
+            'dataSaver',
+            'schemaVersion',
+            'updatedAt'
+          ])
+          && request.resource.data.autoConnect is bool
+          && request.resource.data.liteMode is bool
+          && request.resource.data.dataSaver is bool
+          && request.resource.data.schemaVersion == 1
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedAt == request.time;
+
+        // Security & Privacy preferences. These are stored preferences, not
+        // proof that platform-level kill-switch or DNS enforcement is active.
+        allow create, update: if dgOwnsProfile(userDocId)
+          && preferenceId == 'security_privacy'
+          && request.resource.data.keys().hasAll([
+            'killSwitchPreference',
+            'secureDnsPreference',
+            'minimizeDiagnostics',
+            'clearHistoryAfterThirtyDays',
+            'schemaVersion',
+            'updatedAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'killSwitchPreference',
+            'secureDnsPreference',
+            'minimizeDiagnostics',
+            'clearHistoryAfterThirtyDays',
+            'shareClientQualityTelemetry',
+            'schemaVersion',
+            'updatedAt'
+          ])
+          && (
+            !('shareClientQualityTelemetry' in request.resource.data.keys())
+            || request.resource.data.shareClientQualityTelemetry is bool
+          )
+          && request.resource.data.killSwitchPreference is bool
+          && request.resource.data.secureDnsPreference is bool
+          && request.resource.data.minimizeDiagnostics is bool
+          && request.resource.data.clearHistoryAfterThirtyDays is bool
+          && request.resource.data.schemaVersion == 1
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedAt == request.time;
+
+        // Keep deletion disabled; preference reset should be an explicit
+        // update to defaults rather than removal of the document.
+        allow delete: if false;
+      }
+
+      // ---------------------------------------------------------------------
+      // Connection history
+      // ---------------------------------------------------------------------
+      match /connection_history/{sessionId} {
+        allow get, list, delete: if dgOwnsProfile(userDocId);
+
+        // A client may create only its own real active-session record. The
+        // tunnel/private-key material is never stored in this document.
+        allow create: if dgOwnsProfile(userDocId)
+          && request.resource.data.keys().hasAll([
+            'serverId',
+            'serverName',
+            'country',
+            'flag',
+            'activity',
+            'startedAt',
+            'startedAtClient',
+            'status',
+            'bytesReceived',
+            'bytesSent',
+            'createdAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'serverId',
+            'serverName',
+            'country',
+            'flag',
+            'activity',
+            'startedAt',
+            'startedAtClient',
+            'status',
+            'bytesReceived',
+            'bytesSent',
+            'createdAt'
+          ])
+          && request.resource.data.serverId is string
+          && request.resource.data.serverId.size() > 0
+          && request.resource.data.serverName is string
+          && request.resource.data.serverName.size() > 0
+          && request.resource.data.country is string
+          && request.resource.data.flag is string
+          && request.resource.data.activity is string
+          && request.resource.data.activity.size() <= 60
+          && request.resource.data.startedAt is timestamp
+          && request.resource.data.startedAt == request.time
+          && request.resource.data.startedAtClient is timestamp
+          && request.resource.data.status == 'active'
+          && request.resource.data.bytesReceived is int
+          && request.resource.data.bytesReceived >= 0
+          && request.resource.data.bytesSent is int
+          && request.resource.data.bytesSent >= 0
+          && request.resource.data.createdAt is timestamp
+          && request.resource.data.createdAt == request.time;
+
+        // The app updates counters while active and closes sessions as
+        // completed/interrupted. Server identity and original start time are
+        // immutable because they are not included in affectedKeys().
+        allow update: if dgOwnsProfile(userDocId)
+          && resource.data.status == 'active'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'endedAt',
+            'updatedAt',
+            'bytesReceived',
+            'bytesSent',
+            'durationSeconds',
+            'lastObservedAt'
+          ])
+          && request.resource.data.status in [
+            'active',
+            'completed',
+            'interrupted'
+          ]
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.bytesReceived is int
+          && request.resource.data.bytesReceived >= 0
+          && request.resource.data.bytesSent is int
+          && request.resource.data.bytesSent >= 0
+          && (
+            !('durationSeconds' in request.resource.data.keys())
+            || (
+              request.resource.data.durationSeconds is int
+              && request.resource.data.durationSeconds >= 0
+            )
+          )
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastObservedAt'])
+            || (
+              request.resource.data.lastObservedAt is timestamp
+              && request.resource.data.lastObservedAt == request.time
+            )
+          )
+          && (
+            request.resource.data.status == 'active'
+            || (
+              request.resource.data.endedAt is timestamp
+              && request.resource.data.endedAt == request.time
+            )
+          );
+      }
+
+      // ---------------------------------------------------------------------
+      // Saved Network Profiles
+      // ---------------------------------------------------------------------
+      match /network_profiles/{networkProfileId} {
+        allow get, list, delete: if dgOwnsProfile(userDocId);
+
+        allow create, update: if dgOwnsProfile(userDocId)
+          && request.resource.data.keys().hasAll([
+            'name',
+            'description',
+            'activity',
+            'networkType',
+            'iconCodePoint',
+            'isDefault',
+            'updatedAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'name',
+            'description',
+            'activity',
+            'networkType',
+            'iconCodePoint',
+            'isDefault',
+            'updatedAt',
+            'lastUsedAt',
+            'schemaVersion'
+          ])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 1000
+          && dgValidActivity(request.resource.data.activity)
+          && request.resource.data.networkType is string
+          && request.resource.data.networkType.size() <= 80
+          && request.resource.data.iconCodePoint is int
+          && request.resource.data.isDefault is bool
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedAt == request.time
+          && (
+            !('lastUsedAt' in request.resource.data.keys())
+            || request.resource.data.lastUsedAt is timestamp
+          )
+          && (
+            !('schemaVersion' in request.resource.data.keys())
+            || request.resource.data.schemaVersion in [1, 2]
+          );
+      }
+
+      // ---------------------------------------------------------------------
+      // Personal notifications (content created by trusted server only)
+      // ---------------------------------------------------------------------
+      match /notifications/{notificationId} {
+        allow get, list: if dgOwnsProfile(userDocId);
+
+        // Recipient may only mark their own personal notification as read.
+        allow update: if dgOwnsProfile(userDocId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['readAt'])
+          && request.resource.data.readAt is timestamp
+          && request.resource.data.readAt == request.time;
+
+        allow create, delete: if false;
+      }
+
+      // Read state for general notifications.
+      match /notification_reads/{notificationId} {
+        allow get, list: if dgOwnsProfile(userDocId);
+
+        allow create, update: if dgOwnsProfile(userDocId)
+          && request.resource.data.keys().hasAll([
+            'notificationId',
+            'readAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'notificationId',
+            'readAt'
+          ])
+          && request.resource.data.notificationId == notificationId
+          && request.resource.data.readAt is timestamp
+          && request.resource.data.readAt == request.time;
+
+        allow delete: if false;
+      }
+
+      // FCM installation tokens are managed by the authenticated backend API
+      // with Firebase Admin. Mobile clients cannot read or alter them.
+      match /device_tokens/{tokenId} {
+        allow read, write: if false;
+      }
+
+      // Support requests are owner-created and owner-readable. Staff updates
+      // and ticket processing belong to a trusted backend/admin workflow.
+      match /support_tickets/{ticketId} {
+        allow get, list: if dgOwnsProfile(userDocId);
+
+        allow create: if dgOwnsProfile(userDocId)
+          && request.resource.data.keys().hasAll([
+            'category',
+            'subject',
+            'description',
+            'status',
+            'createdAt',
+            'updatedAt',
+            'source',
+            'schemaVersion'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'category',
+            'subject',
+            'description',
+            'status',
+            'createdAt',
+            'updatedAt',
+            'source',
+            'schemaVersion'
+          ])
+          && request.resource.data.category is string
+          && request.resource.data.category.size() <= 80
+          && request.resource.data.subject is string
+          && request.resource.data.subject.size() > 0
+          && request.resource.data.subject.size() <= 160
+          && request.resource.data.description is string
+          && request.resource.data.description.size() >= 10
+          && request.resource.data.description.size() <= 6000
+          && request.resource.data.status == 'open'
+          && request.resource.data.source == 'mobile_app'
+          && request.resource.data.schemaVersion == 1
+          && request.resource.data.createdAt is timestamp
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt is timestamp
+          && request.resource.data.updatedAt == request.time;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Published general notifications
+    // -----------------------------------------------------------------------
+    match /app_notifications/{notificationId} {
+      // The Flutter feed queries only published == true documents.
+      allow get, list: if resource.data.published == true;
+      allow create, update, delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Published Help & Support FAQ content
+    // -----------------------------------------------------------------------
+    match /support_faq/{faqId} {
+      allow get, list: if resource.data.published == true;
+      allow create, update, delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Published About DēGlitch metadata
+    // -----------------------------------------------------------------------
+    match /app_config/mobile_about {
+      allow get: if !exists(
+          /databases/$(database)/documents/app_config/mobile_about
+        )
+        || resource.data.published == true;
+      allow list, create, update, delete: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Published gateway catalogue (preserved)
+    // -----------------------------------------------------------------------
+    match /gateway_catalogue/{endpointId} {
+      allow get, list: if dgSignedIn()
+        && resource.data.enabled == true
+        && resource.data.publicationStatus == 'published';
+
+      allow create, update, delete: if false;
+    }
+
+    // Default deny: no other client access is granted.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

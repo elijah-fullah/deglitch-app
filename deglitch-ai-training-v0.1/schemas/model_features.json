@@ -1,0 +1,24 @@
+{
+  "schema_version": "0.1.0",
+  "model_name": "deglitch_activity_aware_suitability_prototype",
+  "task": "regression",
+  "features": {
+    "latency_ms": {"type": "number", "unit": "ms", "minimum": 0, "maximum": 3000, "source": "client-side endpoint probe", "status_in_supplied_flutter_source": "not_measured"},
+    "packet_loss_pct": {"type": "number", "unit": "percent", "minimum": 0, "maximum": 100, "source": "documented packet probe window", "status_in_supplied_flutter_source": "not_measured"},
+    "jitter_ms": {"type": "number", "unit": "ms", "minimum": 0, "maximum": 1000, "source": "variation across timestamped latency probes", "status_in_supplied_flutter_source": "not_measured"},
+    "server_load_pct": {"type": "number", "unit": "percent", "minimum": 0, "maximum": 100, "source": "authorized endpoint monitoring agent", "status_in_supplied_flutter_source": "not_available"},
+    "available_bandwidth_mbps": {"type": "number", "unit": "Mbps", "minimum": 0, "maximum": 100000, "source": "controlled throughput test or endpoint capacity telemetry", "status_in_supplied_flutter_source": "cumulative_rx_tx_only_no_throughput_test"},
+    "historical_quality_24h": {"type": "number", "unit": "score_0_100", "minimum": 0, "maximum": 100, "source": "past measured outcomes only; exclude current/future target window", "status_in_supplied_flutter_source": "no_real_history_found"},
+    "activity": {"type": "category", "allowed": ["Gaming", "Video Call", "Streaming", "Studying", "Development", "Browsing", "Travel"], "source": "explicit user-selected profile", "status_in_supplied_flutter_source": "ui_available_save_callback_optional"}
+  },
+  "eligibility_gate": {
+    "endpoint_available": {"type": "boolean", "purpose": "hard filter before scoring; unavailable endpoints must not be ranked", "model_feature": false}
+  },
+  "target_for_this_experiment": {
+    "name": "simulated_reference_suitability_score",
+    "type": "number",
+    "unit": "score_0_100",
+    "provenance": "synthetic activity-specific scoring simulator; not a measured connection outcome"
+  },
+  "excluded": ["private_keys", "raw_wireguard_profiles", "access_tokens", "full_urls", "browsing_history", "packet_payloads", "message_contents", "precise_location"]
+}

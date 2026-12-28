@@ -1,0 +1,5 @@
+﻿dependency_overrides:
+  flutter_wireguard:
+    path: packages/deglitch_flutter_wireguard
+
+  rive: 0.15.0

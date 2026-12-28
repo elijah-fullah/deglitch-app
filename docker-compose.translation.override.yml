@@ -1,0 +1,37 @@
+# Additive overlay for the private DēGlitch translation worker.
+# Existing Caddy ports (80/8443), API (8000), Redis, and VPN ports are unchanged.
+services:
+  translation:
+    build:
+      context: .
+      dockerfile: translation_service/Dockerfile
+    restart: unless-stopped
+    environment:
+      TRANSLATION_PORT: "8767"
+      XAI_API_KEY: ${XAI_API_KEY:?Set XAI_API_KEY in .env}
+      GROK_TRANSLATION_MODEL: ${GROK_TRANSLATION_MODEL:-grok-4.7}
+      GOOGLE_TRANSLATE_API_KEY: ${GOOGLE_TRANSLATE_API_KEY:?Set GOOGLE_TRANSLATE_API_KEY in .env}
+      TRANSLATION_INTERNAL_KEY: ${TRANSLATION_INTERNAL_KEY:?Set TRANSLATION_INTERNAL_KEY in .env}
+    expose:
+      - "8767"
+    networks: [backend]
+    mem_limit: 512m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8767/health', timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 20s
+
+  api:
+    environment:
+      TRANSLATION_SERVICE_URL: "http://translation:8767/translate"
+      TRANSLATION_INTERNAL_KEY: ${TRANSLATION_INTERNAL_KEY:?Set TRANSLATION_INTERNAL_KEY in .env}
+      # These provider credentials must not be present in the main API container.
+      XAI_API_KEY: ""
+      GOOGLE_TRANSLATE_API_KEY: ""
+      GROK_TRANSLATION_MODEL: ""
+    depends_on:
+      translation:
+        condition: service_healthy

@@ -1,0 +1,5 @@
+endpoint_id,endpoint_available,latency_ms,packet_loss_pct,jitter_ms,server_load_pct,available_bandwidth_mbps,historical_quality_24h,activity
+SIM-ENDPOINT-A,true,45,0.2,5,32,120,88,Gaming
+SIM-ENDPOINT-B,true,70,0.1,8,20,180,91,Gaming
+SIM-ENDPOINT-C,true,35,2.5,35,72,90,64,Gaming
+SIM-ENDPOINT-D,false,18,0.0,2,12,300,95,Gaming

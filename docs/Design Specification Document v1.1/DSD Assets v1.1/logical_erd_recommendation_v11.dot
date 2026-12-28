@@ -1,0 +1,16 @@
+digraph ERDRec {
+ graph [rankdir=TB, bgcolor="white", pad="0.3", nodesep="0.5", ranksep="0.75", labelloc="t", label="Logical ER model — recommendation and method governance", fontsize=20, fontname="Arial"];
+ node [shape=record, style="rounded,filled", fillcolor="#eef4fb", color="#36516b", fontname="Arial", fontsize=11, margin="0.12,0.08"];
+ edge [color="#34495e", fontname="Arial", fontsize=9, arrowsize=0.8];
+ METHOD [label="{METHOD_VERSION|PK method_version_id\lmethod_name, version\lschema_version\lconfiguration_digest\lcreated_at, approval_reference\l}"];
+ REC [label="{RECOMMENDATION|PK recommendation_id\lFK method_version_id (required)\lstatus, generated_at\lschema_version, candidate_set_id\l}"];
+ CAND [label="{RECOMMENDATION_CANDIDATE|PK candidate_id\lFK recommendation_id\lFK endpoint_id\lrank, reason_codes\l}"];
+ INPUT [label="{RECOMMENDATION_INPUT|PK (recommendation_id, observation_id)\lFK recommendation_id\lFK observation_id\linput_role\l}"];
+ OBS [label="{NETWORK_OBSERVATION|PK observation_id\lmetric_name, value, unit\lsource, method, observed_at\lavailability, freshness_state\l}"];
+ ENDPOINT [label="{ENDPOINT|PK endpoint_id\lauthorized mapping state\lsource and freshness metadata\l}"];
+ METHOD -> REC [label="1 method version : 0..* results",dir=both];
+ REC -> CAND [label="1 result : 0..* candidates",dir=both];
+ ENDPOINT -> CAND [label="1 endpoint : 0..* candidate rows",dir=both];
+ REC -> INPUT [label="1 result : 0..* input links",dir=both];
+ OBS -> INPUT [label="1 observation : 0..* input links",dir=both];
+}

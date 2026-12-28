@@ -1,0 +1,5 @@
+endpoint_id,endpoint_available,latency_ms,packet_loss_pct,jitter_ms,server_load_pct,available_bandwidth_mbps,historical_quality_24h,activity,predicted_suitability_score,rank,status
+SIM-ENDPOINT-A,True,45,0.2,5,32,120,88,Gaming,72.9302947125306,1,ranked_prototype_only
+SIM-ENDPOINT-B,True,70,0.1,8,20,180,91,Gaming,66.78608275845889,2,ranked_prototype_only
+SIM-ENDPOINT-C,True,35,2.5,35,72,90,64,Gaming,38.56794322203202,3,ranked_prototype_only
+SIM-ENDPOINT-D,False,18,0.0,2,12,300,95,Gaming,,,excluded_endpoint_unavailable

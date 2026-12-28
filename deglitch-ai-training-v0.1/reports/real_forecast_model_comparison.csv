@@ -1,0 +1,5 @@
+target,model,cv_folds,cv_mae_mean,cv_mae_std,training_rows
+next_gateway_rtt_mean_ms,hist_gradient_boosting,4,21.278062431952172,12.67194633567682,82
+next_gateway_rtt_mean_ms,random_forest,4,9.325606363723251,6.566320513401094,82
+next_gateway_packet_loss_pct,hist_gradient_boosting,4,1.1022754865298396,0.6130728242834278,82
+next_gateway_packet_loss_pct,random_forest,4,1.2554012784090909,0.4888785623407229,82

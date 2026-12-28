@@ -1,0 +1,141 @@
+{
+  "dataset_id": "deglitch-a1-candidate-corpus-v0.2-batch-01",
+  "version": "0.2.0-candidate",
+  "created_date": "2026-11-22",
+  "purpose": "Supervised fine-tuning candidate set for DēGlitch Assistant A1",
+  "train_file": "train.v0_2.candidate.jsonl",
+  "eval_file": "eval.v0_2.candidate.jsonl",
+  "train_examples": 121,
+  "eval_examples": 31,
+  "categories": [
+    "activity_preferences",
+    "assistant_behavior",
+    "deglitch_product",
+    "evaluation_activity_priority",
+    "evaluation_ambiguous_prompt",
+    "evaluation_causal_uncertainty",
+    "evaluation_cloud_architecture",
+    "evaluation_cloud_multiuser",
+    "evaluation_data_retention",
+    "evaluation_diagnostic_reasoning",
+    "evaluation_diagnostic_scope",
+    "evaluation_freshness",
+    "evaluation_general_knowledge",
+    "evaluation_inferred_activity",
+    "evaluation_localization",
+    "evaluation_missing_data",
+    "evaluation_model_governance",
+    "evaluation_model_hallucination",
+    "evaluation_no_action",
+    "evaluation_overclaim",
+    "evaluation_packet_loss",
+    "evaluation_prediction_limit",
+    "evaluation_privacy",
+    "evaluation_product_truth",
+    "evaluation_profile_identity",
+    "evaluation_recommendation",
+    "evaluation_security",
+    "evaluation_server_ranking",
+    "evaluation_technical_explanation",
+    "evaluation_tunnel_safety",
+    "evaluation_user_consent",
+    "evaluation_vpn_security",
+    "networking_fundamentals",
+    "privacy_safety",
+    "telemetry_interpretation",
+    "troubleshooting",
+    "vpn_security"
+  ],
+  "source_documents": [
+    {
+      "id": "DG-AI-SPEC-v1.0",
+      "title": "DēGlitch AI Architecture & Dataset Specification v1.0",
+      "sections": [
+        "§2.2-2.4",
+        "§3.1-3.3",
+        "§4.1-4.2",
+        "§6.8",
+        "§7.1-7.6",
+        "§9.1-9.5",
+        "§12.1-12.4",
+        "§13.1-13.4"
+      ]
+    },
+    {
+      "id": "NETWORKING_BASICS_*",
+      "title": "General networking concepts authored for the candidate set",
+      "note": "Requires technical reviewer validation before approval."
+    },
+    {
+      "id": "NETWORKING_TROUBLESHOOTING_*",
+      "title": "General troubleshooting scenarios authored for the candidate set",
+      "note": "Synthetic scenarios; not claims about measured DēGlitch users."
+    },
+    {
+      "id": "A1_CLOUD_INFERENCE_ARCHITECTURE",
+      "title": "DēGlitch A1 shared cloud inference architecture",
+      "note": "Project architecture decision; verify against latest checked-in cloud architecture file."
+    }
+  ],
+  "provenance_policy": {
+    "authoring": "AI-assisted authored examples; no real user conversations copied",
+    "human_review_required": true,
+    "review_status_all": "pending",
+    "synthetic_telemetry": "Any example containing sample telemetry has synthetic_context=true and fixture marker",
+    "evaluation_is_held_out": true,
+    "evaluation_must_never_be_added_to_training": true
+  },
+  "data_safety": [
+    "No real user telemetry, account IDs, exact locations, public IPs, secrets, browsing destinations or packet payloads included.",
+    "Synthetic measurements are for explanation behavior only, not empirical model-performance evidence.",
+    "No hidden reasoning traces are included; only concise user-facing answers are targets."
+  ],
+  "acceptance_note": "Batch 01 is a reviewed-candidate draft, not a production corpus. A human networking/security reviewer must approve or edit each example before training.",
+  "target_corpus_from_expansion_plan": {
+    "reviewed_train_examples": "600-1200",
+    "held_out_eval_examples": "at least 150"
+  },
+  "train_sha256": "c321ef65aae771afb0845665036ac5e813a99c9fbcdf43e539d205c865c9e65a",
+  "eval_sha256": "e8426aca82e0eb6d736c8817ea73069f73412f5d50ce1cb8840ee3448cc62f6e",
+  "training_categories": [
+    "activity_preferences",
+    "assistant_behavior",
+    "deglitch_product",
+    "networking_fundamentals",
+    "privacy_safety",
+    "telemetry_interpretation",
+    "troubleshooting",
+    "vpn_security"
+  ],
+  "evaluation_categories": [
+    "evaluation_activity_priority",
+    "evaluation_ambiguous_prompt",
+    "evaluation_causal_uncertainty",
+    "evaluation_cloud_architecture",
+    "evaluation_cloud_multiuser",
+    "evaluation_data_retention",
+    "evaluation_diagnostic_reasoning",
+    "evaluation_diagnostic_scope",
+    "evaluation_freshness",
+    "evaluation_general_knowledge",
+    "evaluation_inferred_activity",
+    "evaluation_localization",
+    "evaluation_missing_data",
+    "evaluation_model_governance",
+    "evaluation_model_hallucination",
+    "evaluation_no_action",
+    "evaluation_overclaim",
+    "evaluation_packet_loss",
+    "evaluation_prediction_limit",
+    "evaluation_privacy",
+    "evaluation_product_truth",
+    "evaluation_profile_identity",
+    "evaluation_recommendation",
+    "evaluation_security",
+    "evaluation_server_ranking",
+    "evaluation_technical_explanation",
+    "evaluation_tunnel_safety",
+    "evaluation_user_consent",
+    "evaluation_vpn_security"
+  ]
+}

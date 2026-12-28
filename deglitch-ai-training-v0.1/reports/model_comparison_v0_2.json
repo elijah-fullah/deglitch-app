@@ -1,0 +1,109 @@
+{
+  "experiment": "activity_aware_suitability_model_comparison_synthetic_v0_2",
+  "trained_at_utc": "2026-11-17T05:52:05.722409+00:00",
+  "provenance": "synthetic simulator only; no live D\u0113Glitch telemetry",
+  "production_approved": false,
+  "python_sklearn_version": "1.9.1",
+  "rows_total": 12000,
+  "rows_train": 9600,
+  "rows_holdout": 2400,
+  "cross_validation_folds": 5,
+  "features": [
+    "latency_ms",
+    "packet_loss_pct",
+    "jitter_ms",
+    "server_load_pct",
+    "available_bandwidth_mbps",
+    "historical_quality_24h",
+    "activity"
+  ],
+  "target": "simulated_reference_suitability_score",
+  "cross_validation": {
+    "dummy_mean": {
+      "mae_mean": 11.192465673939108,
+      "mae_std": 0.10415847675718509,
+      "rmse_mean": 13.913568742651478,
+      "rmse_std": 0.16002068848969672,
+      "r2_mean": -0.0007236660775904902,
+      "r2_std": 0.0004523684404962261,
+      "fit_time_mean_seconds": 0.006632423400878907
+    },
+    "random_forest": {
+      "mae_mean": 2.866379943568455,
+      "mae_std": 0.032431476630429855,
+      "rmse_mean": 3.6726831283444357,
+      "rmse_std": 0.03385510136425159,
+      "r2_mean": 0.9302264881287717,
+      "r2_std": 0.0027834427892986587,
+      "fit_time_mean_seconds": 0.5218314170837403
+    },
+    "extra_trees": {
+      "mae_mean": 3.308492092957875,
+      "mae_std": 0.08730910258602377,
+      "rmse_mean": 4.2172757373590875,
+      "rmse_std": 0.1263997805137347,
+      "r2_mean": 0.9078952862332587,
+      "r2_std": 0.007311359021679634,
+      "fit_time_mean_seconds": 0.2520480155944824
+    },
+    "hist_gradient_boosting": {
+      "mae_mean": 2.00241152970305,
+      "mae_std": 0.046170320501146694,
+      "rmse_mean": 2.535107236425689,
+      "rmse_std": 0.0628016299517053,
+      "r2_mean": 0.9667339298914506,
+      "r2_std": 0.002174757534450416,
+      "fit_time_mean_seconds": 0.4450092792510986
+    }
+  },
+  "selected_model_by_cv_mae": "hist_gradient_boosting",
+  "holdout_metrics": {
+    "mae_score_points": 1.9783930632839868,
+    "rmse_score_points": 2.5137888739897782,
+    "r2": 0.9669413792999628
+  },
+  "final_fit_seconds": 0.4537869000050705,
+  "holdout_prediction_seconds_total": 0.01278170000296086,
+  "holdout_prediction_ms_per_row": 0.005325708334567025,
+  "permutation_importance": [
+    {
+      "feature": "activity",
+      "mae_increase_mean": 7.327854559108002,
+      "mae_increase_std": 0.12316342634916469
+    },
+    {
+      "feature": "packet_loss_pct",
+      "mae_increase_mean": 4.103721925981274,
+      "mae_increase_std": 0.09463387509500867
+    },
+    {
+      "feature": "historical_quality_24h",
+      "mae_increase_mean": 3.687826413196634,
+      "mae_increase_std": 0.060717866868796905
+    },
+    {
+      "feature": "jitter_ms",
+      "mae_increase_mean": 3.0101789278723916,
+      "mae_increase_std": 0.06579943147158397
+    },
+    {
+      "feature": "available_bandwidth_mbps",
+      "mae_increase_mean": 2.4312251939989076,
+      "mae_increase_std": 0.07179186713499613
+    },
+    {
+      "feature": "latency_ms",
+      "mae_increase_mean": 2.023541600175558,
+      "mae_increase_std": 0.05221304145957002
+    },
+    {
+      "feature": "server_load_pct",
+      "mae_increase_mean": 1.209417327997661,
+      "mae_increase_std": 0.03049860461754646
+    }
+  ],
+  "model_artifact": "suitability_hist_gradient_boosting_v0_2_synthetic.joblib",
+  "model_sha256": "7cf0bbcb40ea4150a29ab8c53cc797a16203e944a7c30971cdfba5e1ed1075a2",
+  "elapsed_seconds": 7.9290038000035565,
+  "interpretation": "Synthetic engineering comparison only. Cross-validation and holdout metrics measure approximation of the synthetic reference scoring function. They are not real VPN quality prediction metrics and do not establish production suitability."
+}

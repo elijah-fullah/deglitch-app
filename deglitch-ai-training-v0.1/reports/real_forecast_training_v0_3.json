@@ -1,0 +1,54 @@
+{
+  "experiment": "deglitch_real_next_window_forecast_v0_3",
+  "data_provenance": "real_observation rows only; no synthetic suitability labels",
+  "created_with_scikit_learn": "1.9.1",
+  "rows_available": 112,
+  "minimum_pairs_required": 100,
+  "validation": "chronological last-20-percent holdout; TimeSeriesSplit on earlier rows",
+  "forecast_definition": "current observation window features predict the next observation window targets",
+  "targets": {
+    "next_gateway_rtt_mean_ms": {
+      "status": "trained_candidate_not_production_approved",
+      "rows_for_target": 112,
+      "training_rows": 89,
+      "holdout_rows": 23,
+      "selected_model_by_chronological_cv_mae": "random_forest",
+      "cv_mae": 10.361790225416833,
+      "holdout_model_metrics": {
+        "mae": 5.404329656055066,
+        "rmse": 8.953681684531475,
+        "r2": -0.25330093871405257
+      },
+      "holdout_persistence_baseline_metrics": {
+        "mae": 6.310608695652174,
+        "rmse": 10.489949471424708,
+        "r2": -0.7202788754199565
+      },
+      "model_beats_persistence_on_mae": true,
+      "model_artifact": "deglitch-ai-v0.3-real-forecasting\\artifacts\\training_run_01\\models\\real_next_window_next_gateway_rtt_mean_ms.joblib",
+      "holdout_predictions": "deglitch-ai-v0.3-real-forecasting\\artifacts\\training_run_01\\reports\\real_holdout_predictions_next_gateway_rtt_mean_ms.csv"
+    },
+    "next_gateway_packet_loss_pct": {
+      "status": "trained_candidate_not_production_approved",
+      "rows_for_target": 112,
+      "training_rows": 89,
+      "holdout_rows": 23,
+      "selected_model_by_chronological_cv_mae": "hist_gradient_boosting",
+      "cv_mae": 1.070830595588509,
+      "holdout_model_metrics": {
+        "mae": 2.089436598430824,
+        "rmse": 3.1885258803807,
+        "r2": -0.10890368378033544
+      },
+      "holdout_persistence_baseline_metrics": {
+        "mae": 2.608695652173913,
+        "rmse": 4.662524041201569,
+        "r2": -1.3711340206185572
+      },
+      "model_beats_persistence_on_mae": true,
+      "model_artifact": "deglitch-ai-v0.3-real-forecasting\\artifacts\\training_run_01\\models\\real_next_window_next_gateway_packet_loss_pct.joblib",
+      "holdout_predictions": "deglitch-ai-v0.3-real-forecasting\\artifacts\\training_run_01\\reports\\real_holdout_predictions_next_gateway_packet_loss_pct.csv"
+    }
+  },
+  "production_approved": false
+}

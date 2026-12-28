@@ -1,0 +1,20 @@
+{
+  "model_name": "D\u0113Glitch Activity-Aware Suitability Prototype",
+  "model_version": "0.1.0-synthetic",
+  "artifact": "suitability_random_forest.joblib",
+  "sha256": "e1a16a0200c12e7ebab68888e30e25f14dacc92377df1f30d804c3267563d242",
+  "features": [
+    "latency_ms",
+    "packet_loss_pct",
+    "jitter_ms",
+    "server_load_pct",
+    "available_bandwidth_mbps",
+    "historical_quality_24h",
+    "activity"
+  ],
+  "target": "simulated_reference_suitability_score",
+  "training_data": "data/synthetic_lab/suitability_synthetic.csv",
+  "training_data_provenance": "synthetic only",
+  "production_approved": false,
+  "notes": "Retrain and re-evaluate on consent-approved real endpoint outcome data before any production use."
+}

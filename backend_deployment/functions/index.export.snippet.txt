@@ -1,0 +1,7 @@
+// Merge these exports into your EXISTING functions/index.js.
+// Keep every current export. Do not replace the file.
+const { checkSignupEmail } = require('./check_signup_email');
+const { requestPasswordReset } = require('./request_password_reset');
+
+exports.checkSignupEmail = checkSignupEmail;
+exports.requestPasswordReset = requestPasswordReset;

@@ -1,0 +1,28 @@
+[Unit]
+Description=DēGlitch private WireGuard gateway measurement probe
+Requires=wg-quick@wg0.service
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deglitch-probe
+Group=deglitch-probe
+ExecStart=/usr/bin/python3 /opt/deglitch-gateway-probe/gateway_probe_echo.py --bind __WG_GATEWAY_IPV4__ --port 39876
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

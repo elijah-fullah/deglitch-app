@@ -1,0 +1,11 @@
+{
+  "package": "DēGlitch Assistant Model A1 Starter",
+  "version": "0.1.0",
+  "created_for": "DēGlitch Product Intelligence",
+  "base_checkpoint": "google/gemma-4-E2B-it",
+  "training_method": "QLoRA supervised fine-tuning",
+  "train_seed_examples": 17,
+  "eval_seed_examples": 8,
+  "production_approved": false,
+  "note": "Scaffold and seed examples only; no trained weights are included."
+}

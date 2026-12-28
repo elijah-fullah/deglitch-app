@@ -1,0 +1,2 @@
+# Add these lines to the AI project's .gitignore if desired:
+data/real_telemetry/*.csv

@@ -1,0 +1,31 @@
+[Unit]
+Description=DēGlitch Read-Only Gateway Performance Monitor
+Wants=network-online.target
+After=network-online.target wg-quick@wg0.service
+
+[Service]
+Type=simple
+User=deglitch-agent
+Group=deglitch-agent
+EnvironmentFile=/etc/deglitch/gateway-agent.env
+ExecStart=/usr/bin/python3 /opt/deglitch-gateway-monitor/deglitch_gateway_agent.py
+Restart=always
+RestartSec=15
+TimeoutStopSec=10
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

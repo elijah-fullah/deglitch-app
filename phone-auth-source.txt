@@ -1,0 +1,1740 @@
+
+
+========== lib\screens\mobile\mobile_auth\mobile_otp_verification_screen.dart ==========
+
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart'
+    show kDebugMode, kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:sms_autofill/sms_autofill.dart';
+
+import '../../../services/dg_ui_text.dart';
+import 'auth_components.dart';
+
+/// SMS verification step used by email/password registration.
+///
+/// The six visible cells are presentation only. A single numeric text field
+/// receives manual input and platform one-time-code autofill. Android SMS
+/// Retriever and Firebase's native verification callback remain enabled.
+class MobileOtpVerificationScreen extends StatefulWidget {
+  const MobileOtpVerificationScreen({super.key, required this.phoneNumber});
+
+  final String phoneNumber;
+
+  @override
+  State<MobileOtpVerificationScreen> createState() =>
+      _MobileOtpVerificationScreenState();
+}
+
+class _MobileOtpVerificationScreenState
+    extends State<MobileOtpVerificationScreen>
+    with CodeAutoFill {
+  static const int _codeLength = 6;
+
+  // Enable only for Firebase Console fictional phone numbers. This is ignored
+  // in release builds, even if the dart-define is accidentally supplied.
+  static const bool _phoneAuthTestMode = bool.fromEnvironment(
+    'DEGLITCH_PHONE_AUTH_TEST_MODE',
+    defaultValue: false,
+  );
+  static const String _phoneAuthTestCode = String.fromEnvironment(
+    'DEGLITCH_PHONE_AUTH_TEST_CODE',
+    defaultValue: '',
+  );
+  bool get _usePhoneAuthTestMode => kDebugMode && _phoneAuthTestMode;
+
+  final TextEditingController _codeController = TextEditingController();
+  final FocusNode _codeFocusNode = FocusNode(debugLabel: 'OTP autofill');
+  String? _verificationId;
+  ConfirmationResult? _webConfirmationResult;
+  int? _resendToken;
+  int _secondsRemaining = 60;
+  Timer? _countdown;
+  bool _sending = true;
+  bool _verifying = false;
+  bool _completed = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _codeController.addListener(_handleCodeChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      // Start Android's permission-free SMS Retriever listener BEFORE asking
+      // Firebase to send the OTP. Firebase SMS includes the app hash used by
+      // SMS Retriever; verificationCompleted remains the native fast path.
+      await _startSmsAutofillListener();
+      if (!mounted) return;
+      _sendCode();
+    });
+  }
+
+  Future<void> _startSmsAutofillListener() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      // CodeAutoFill.listenForCode is a void mixin method; it registers the
+      // SMS Retriever callback before Firebase sends the verification SMS.
+      listenForCode(smsCodeRegexPattern: r'\d{6}');
+    } catch (error) {
+      // Firebase verificationCompleted may still authenticate automatically.
+      debugPrint('SMS Retriever listener could not start: $error');
+    }
+  }
+
+  void _focusCodeInput() {
+    if (!mounted || _completed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_completed) {
+        _codeFocusNode.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void codeUpdated() {
+    final received = (code ?? '').replaceAll(RegExp(r'\D'), '');
+    if (received.length < _codeLength || !mounted || _completed) return;
+    final otp = received.substring(0, _codeLength);
+    _codeController.value = TextEditingValue(
+      text: otp,
+      selection: TextSelection.collapsed(offset: otp.length),
+    );
+    // _handleCodeChanged verifies automatically as soon as all six digits
+    // arrive; no keyboard, clipboard or manual button press is required.
+  }
+
+  @override
+  void dispose() {
+    unawaited(cancel());
+    unawaited(unregisterListener());
+    _countdown?.cancel();
+    _codeController.removeListener(_handleCodeChanged);
+    _codeController.dispose();
+    _codeFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _handleCodeChanged() {
+    if (!mounted) return;
+    setState(() {});
+
+    if (_codeController.text.trim().length == _codeLength &&
+        _canVerify &&
+        !_verifying &&
+        !_completed) {
+      // A code supplied by SMS autofill is verified immediately. The native
+      // Android verificationCompleted callback remains the fastest path.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_verifying && !_completed) {
+          unawaited(_verifyTypedCode());
+        }
+      });
+    }
+  }
+
+  void _startCountdown() {
+    _countdown?.cancel();
+    setState(() => _secondsRemaining = 60);
+    _countdown = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_secondsRemaining <= 1) {
+        timer.cancel();
+        setState(() => _secondsRemaining = 0);
+      } else {
+        setState(() => _secondsRemaining--);
+      }
+    });
+  }
+
+  Future<void> _sendCode({bool resend = false}) async {
+    if (_sending && resend) return;
+    if (resend) _codeController.clear();
+    setState(() {
+      _sending = true;
+      _error = null;
+      if (kIsWeb) _webConfirmationResult = null;
+    });
+
+    try {
+      if (resend) {
+        await _startSmsAutofillListener();
+      }
+
+      // Firebase normally chooses Play Integrity and may fall back to its
+      // browser reCAPTCHA. Debug test mode skips app verification only for
+      // Firebase Console fictional phone numbers; never enable it for real
+      // phone numbers or release builds.
+      await FirebaseAuth.instance.setSettings(
+        appVerificationDisabledForTesting: _usePhoneAuthTestMode,
+      );
+      if (_usePhoneAuthTestMode) {
+        debugPrint(
+          'PHONE OTP: fictional-number test mode is enabled; no real SMS is sent.',
+        );
+      }
+
+      if (kIsWeb) {
+        // Firebase's web phone flow creates and manages its own reCAPTCHA
+        // verifier. It returns a ConfirmationResult used to validate the OTP.
+        final confirmationResult = await FirebaseAuth.instance
+            .signInWithPhoneNumber(widget.phoneNumber);
+        if (!mounted || _completed) return;
+        setState(() {
+          _webConfirmationResult = confirmationResult;
+          _sending = false;
+          _error = null;
+        });
+        _startCountdown();
+        _focusCodeInput();
+        if (_codeController.text.trim().length == _codeLength) {
+          unawaited(_verifyTypedCode());
+        }
+        return;
+      }
+
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: widget.phoneNumber,
+        autoRetrievedSmsCodeForTesting:
+            _usePhoneAuthTestMode && _phoneAuthTestCode.isNotEmpty
+            ? _phoneAuthTestCode
+            : null,
+        timeout: const Duration(seconds: 60),
+        forceResendingToken: resend ? _resendToken : null,
+        verificationCompleted: (PhoneAuthCredential credential) {
+          if (credential.smsCode != null && mounted) {
+            _codeController.text = credential.smsCode!;
+          }
+          // Android can resolve the SMS credential without user interaction.
+          unawaited(_verifyCredential(credential));
+        },
+        verificationFailed: (FirebaseAuthException exception) {
+          debugPrint('PHONE OTP verification failed: ${exception.code}');
+          if (!mounted || _completed) return;
+          setState(() {
+            _sending = false;
+            _error = _phoneError(exception);
+          });
+        },
+        codeSent: (String verificationId, int? resendToken) {
+          debugPrint('PHONE OTP: Firebase confirmed codeSent.');
+          if (!mounted || _completed) return;
+          setState(() {
+            _verificationId = verificationId;
+            _resendToken = resendToken;
+            _sending = false;
+            _error = null;
+          });
+          _startCountdown();
+          _focusCodeInput();
+          if (_codeController.text.trim().length == _codeLength) {
+            unawaited(_verifyTypedCode());
+          }
+        },
+        codeAutoRetrievalTimeout: (String verificationId) {
+          if (!mounted || _completed) return;
+          setState(() {
+            _verificationId = verificationId;
+            _sending = false;
+          });
+          if (_codeController.text.trim().length == _codeLength) {
+            unawaited(_verifyTypedCode());
+          }
+        },
+      );
+    } on FirebaseAuthException catch (exception) {
+      debugPrint('PHONE OTP request failed: ${exception.code}');
+      if (mounted && !_completed) {
+        setState(() {
+          _sending = false;
+          _error = _phoneError(exception);
+        });
+      }
+    } catch (_) {
+      if (mounted && !_completed) {
+        setState(() {
+          _sending = false;
+          _error =
+              'We could not send the verification code. Check your connection and try again.';
+        });
+      }
+    }
+  }
+
+  String _phoneError(FirebaseAuthException exception) {
+    switch (exception.code) {
+      case 'invalid-phone-number':
+        return 'That phone number is invalid. Use international format, for example +232…';
+      case 'too-many-requests':
+        return 'Firebase has temporarily throttled this phone number or network. '
+            'Pause testing and use a Firebase fictional test number for repeated checks.';
+      case 'quota-exceeded':
+        return 'Firebase SMS quota has been reached. Check the project billing plan '
+            'and Authentication SMS usage, or use a Firebase fictional test number.';
+      case 'operation-not-allowed':
+        return 'Phone verification is not enabled for this Firebase project yet.';
+      case 'missing-client-identifier':
+        return 'Firebase could not verify this Android app for phone OTP. Check that the app package name matches Firebase, add the current signing certificate SHA-1 and SHA-256 fingerprints, and allow the project Firebase Auth domain in the Identity Toolkit API key restrictions.';
+      case 'app-not-authorized':
+        return 'This Android app is not authorized for Firebase phone verification. Check the registered package name and signing certificate fingerprints in Firebase Project Settings.';
+      case 'captcha-check-failed':
+        return 'Firebase could not complete its app-verification challenge. '
+            'The Android SDK may open a browser fallback when Play Integrity is unavailable. '
+            'Check Chrome, app signing fingerprints and the Firebase Auth API key restrictions.';
+      case 'network-request-failed':
+        return 'Firebase could not reach its verification service. Check the internet connection, '
+            'VPN/proxy settings, and access to Google authentication domains.';
+      default:
+        return exception.message ??
+            'Phone verification failed. Please try again.';
+    }
+  }
+
+  bool get _canVerify =>
+      kIsWeb ? _webConfirmationResult != null : _verificationId != null;
+
+  Future<void> _verifyTypedCode() async {
+    if (_verifying || _completed) return;
+    final code = _codeController.text.trim();
+    if (code.length != _codeLength || !_canVerify) return;
+
+    setState(() => _error = null);
+
+    if (kIsWeb) {
+      final confirmationResult = _webConfirmationResult;
+      if (confirmationResult == null) return;
+      await _verifyWebCode(confirmationResult, code);
+      return;
+    }
+
+    final verificationId = _verificationId;
+    if (verificationId == null) return;
+    try {
+      final credential = PhoneAuthProvider.credential(
+        verificationId: verificationId,
+        smsCode: code,
+      );
+      await _verifyCredential(credential);
+    } on FirebaseAuthException catch (exception) {
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _error = _phoneError(exception);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _error = 'That code could not be verified. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _verifyWebCode(
+    ConfirmationResult confirmationResult,
+    String code,
+  ) async {
+    if (!mounted || _completed || _verifying) return;
+    setState(() {
+      _verifying = true;
+      _error = null;
+    });
+    try {
+      final result = await confirmationResult.confirm(code);
+      _finishVerification(result);
+    } on FirebaseAuthException catch (exception) {
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _error = _phoneError(exception);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _error = 'That code could not be verified. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _verifyCredential(PhoneAuthCredential credential) async {
+    if (!mounted || _completed || _verifying) return;
+    setState(() {
+      _verifying = true;
+      _error = null;
+    });
+    try {
+      final result = await FirebaseAuth.instance.signInWithCredential(
+        credential,
+      );
+      _finishVerification(result);
+    } on FirebaseAuthException catch (exception) {
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _error = _phoneError(exception);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _verifying = false;
+        _error = 'That code could not be verified. Please try again.';
+      });
+    }
+  }
+
+  void _finishVerification(UserCredential result) {
+    if (!mounted) return;
+    _completed = true;
+    _countdown?.cancel();
+    Navigator.of(context).pop<UserCredential>(result);
+  }
+
+  Widget _buildCodeCells() {
+    final code = _codeController.text;
+    final activeIndex = code.length.clamp(0, _codeLength - 1);
+
+    return Semantics(
+      label: 'Six-digit verification code',
+      child: AutofillGroup(
+        child: SizedBox(
+          height: 66,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              // Keep a real editable field underneath the six visual cells.
+              // It is transparent, not disabled or read-only, so the system
+              // numeric keyboard and one-time-code autofill can both use it.
+              Positioned.fill(
+                child: TextField(
+                  controller: _codeController,
+                  focusNode: _codeFocusNode,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: false,
+                    signed: false,
+                  ),
+                  textInputAction: TextInputAction.done,
+                  autofillHints: const [AutofillHints.oneTimeCode],
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(_codeLength),
+                  ],
+                  enableInteractiveSelection: false,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  showCursor: false,
+                  cursorColor: Colors.transparent,
+                  style: const TextStyle(
+                    color: Colors.transparent,
+                    fontSize: 1,
+                    height: 1,
+                  ),
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
+                    isCollapsed: true,
+                    counterText: '',
+                  ),
+                ),
+              ),
+              IgnorePointer(
+                child: Row(
+                  children: List.generate(_codeLength, (index) {
+                    final hasDigit = index < code.length;
+                    final isActive = index == activeIndex && !_completed;
+                    return Expanded(
+                      child: Container(
+                        height: 62,
+                        margin: EdgeInsets.only(
+                          left: index == 0 ? 0 : 4,
+                          right: index == _codeLength - 1 ? 0 : 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: isActive
+                                ? const Color(0xFF0878F9)
+                                : const Color(0xFFDCEEFF),
+                            width: isActive ? 1.7 : 1.2,
+                          ),
+                          boxShadow: isActive
+                              ? [
+                                  BoxShadow(
+                                    color: const Color(
+                                      0xFF0878F9,
+                                    ).withValues(alpha: 0.08),
+                                    blurRadius: 9,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ]
+                              : const [],
+                        ),
+                        alignment: Alignment.center,
+                        child: DgText(
+                          hasDigit ? code[index] : '',
+                          style: const TextStyle(
+                            color: Color(0xFF173A67),
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String get _statusMessage {
+    if (_verifying) return 'Verifying your code automatically…';
+    if (_sending) return 'Requesting your verification code…';
+    if (_usePhoneAuthTestMode) {
+      return 'TEST MODE: Enter the fixed code configured in Firebase. No SMS is sent.';
+    }
+    return 'Waiting for automatic SMS detection. Keep this screen open.';
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_verifying,
+    child: AuthShell(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const AuthBrandHeader(),
+          const SizedBox(height: 30),
+          const Icon(Icons.sms_outlined, size: 58, color: Color(0xFF0878F9)),
+          const SizedBox(height: 18),
+          AuthTitle(
+            title: 'Verify your phone number',
+            subtitle:
+                'We are detecting the six-digit SMS code sent to ${widget.phoneNumber}. Verification will complete automatically.',
+          ),
+          const SizedBox(height: 26),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEAF4FF),
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const DgText(
+              'Your phone number is processed by Firebase/Google for SMS verification and abuse prevention.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Color(0xFF587A9F),
+                fontSize: 11.5,
+                height: 1.4,
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          _buildCodeCells(),
+          const SizedBox(height: 12),
+          if (_sending || _verifying)
+            const Center(
+              child: SizedBox(
+                width: 19,
+                height: 19,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else
+            DgText(
+              _statusMessage,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF7894B1),
+                fontSize: 11.5,
+                height: 1.35,
+              ),
+            ),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Color(0xFFD34F62), fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 18),
+          Center(
+            child: TextButton(
+              onPressed: _secondsRemaining == 0 && !_sending && !_verifying
+                  ? () => _sendCode(resend: true)
+                  : null,
+              child: Text(
+                _secondsRemaining == 0
+                    ? 'Resend code'
+                    : 'Resend code in ${_secondsRemaining}s',
+                style: const TextStyle(
+                  color: Color(0xFF0878F9),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+
+========== lib\services\auth_provider_service.dart ==========
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+
+/// Firebase-managed Google and Apple OAuth flows.
+///
+/// The Firebase project must use Authentication > Settings > User account
+/// linking > "Link accounts that use the same email". Do not enable the
+/// "Create multiple accounts for each identity provider" policy: that setting
+/// permits separate Firebase UIDs for the same email. Firebase then reports
+/// provider collisions (or links trusted providers) before DēGlitch provisions
+/// a Firestore profile.
+///
+/// Native Google sign-in uses Google's official Flutter plugin to obtain an
+/// ID token, then exchanges that token for a Firebase credential. Web Google
+/// and Apple use Firebase's popup flow. Apple uses Firebase's native provider
+/// flow on Android/iOS. Every successful route returns the Firebase User so
+/// the caller can provision the same UID-scoped DēGlitch profile.
+class AuthProviderService {
+  AuthProviderService._();
+
+  /// Apple remains unavailable until Apple Developer enrollment and the
+  /// Firebase/Apple Services ID configuration are complete. Enable explicitly
+  /// at build time with --dart-define=DEGLITCH_ENABLE_APPLE_SIGN_IN=true.
+  static const bool appleSignInEnabled = bool.fromEnvironment(
+    'DEGLITCH_ENABLE_APPLE_SIGN_IN',
+    defaultValue: false,
+  );
+
+  /// Temporary rollout: keep first-party email/password and phone auth on iOS.
+  /// Google remains available on Android and web while Apple enrollment is
+  /// pending. Other platforms retain the existing plugin capability checks.
+  static bool get googleSignInEnabled =>
+      kIsWeb || defaultTargetPlatform != TargetPlatform.iOS;
+
+  static final GoogleSignIn _googleSignIn = GoogleSignIn.instance;
+  static Future<void>? _googleInitialization;
+
+  static Future<UserCredential> signInWithGoogle() async {
+    if (!googleSignInEnabled) {
+      throw FirebaseAuthException(
+        code: 'google-sign-in-temporarily-unavailable',
+        message: 'On iOS, use email/password or phone verification until Apple Sign-In is configured.',
+      );
+    }
+
+    if (kIsWeb) {
+      final provider = GoogleAuthProvider()
+        ..addScope('email')
+        ..setCustomParameters({'prompt': 'select_account'});
+      return FirebaseAuth.instance.signInWithPopup(provider);
+    }
+
+    final pendingInitialization = _googleInitialization;
+    if (pendingInitialization != null) {
+      await pendingInitialization;
+    } else {
+      final initialization = _googleSignIn.initialize();
+      _googleInitialization = initialization;
+      try {
+        await initialization;
+      } catch (_) {
+        _googleInitialization = null;
+        rethrow;
+      }
+    }
+
+    if (!_googleSignIn.supportsAuthenticate()) {
+      throw FirebaseAuthException(
+        code: 'operation-not-supported-in-this-environment',
+        message: 'Google sign-in is not supported on this platform.',
+      );
+    }
+
+    try {
+      final googleUser = await _googleSignIn.authenticate();
+      final googleAuthentication = googleUser.authentication;
+      final idToken = googleAuthentication.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw FirebaseAuthException(
+          code: 'google-id-token-missing',
+          message: 'Google did not return an ID token. Check OAuth client setup.',
+        );
+      }
+
+      final credential = GoogleAuthProvider.credential(idToken: idToken);
+      return FirebaseAuth.instance.signInWithCredential(credential);
+    } on GoogleSignInException catch (error) {
+      if (error.code == GoogleSignInExceptionCode.canceled) {
+        throw FirebaseAuthException(
+          code: 'cancelled-popup-request',
+          message: 'Google sign-in was cancelled.',
+        );
+      }
+      throw FirebaseAuthException(
+        code: 'google-sign-in-failed',
+        message: error.description ?? error.toString(),
+      );
+    }
+  }
+
+  static Future<UserCredential> signInWithApple() {
+    if (!appleSignInEnabled) {
+      throw FirebaseAuthException(
+        code: 'apple-sign-in-not-configured',
+        message: 'Apple Sign-In will be enabled after Apple Developer enrollment and Firebase configuration are complete.',
+      );
+    }
+
+    final provider = AppleAuthProvider()
+      ..addScope('email')
+      ..addScope('name');
+    final auth = FirebaseAuth.instance;
+    if (kIsWeb) return auth.signInWithPopup(provider);
+    return auth.signInWithProvider(provider);
+  }
+}
+
+
+========== lib\controllers\auth_controller.dart ==========
+
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:get/get.dart';
+import '../model/user_model.dart';
+
+class UserRepository {
+  UserRepository({FirebaseFirestore? firestore})
+    : _firestore = firestore ?? FirebaseFirestore.instance;
+
+  final FirebaseFirestore _firestore;
+
+  static const Set<String> editableProfileFields = {
+    'firstName',
+    'lastName',
+    'phone',
+    'country',
+  };
+
+  Future<DocumentSnapshot<Map<String, dynamic>>?> getUserDetails(
+    String userId,
+  ) async {
+    final result = await _firestore
+        .collection('users')
+        .where('id', isEqualTo: userId)
+        .limit(2)
+        .get();
+
+    if (result.docs.isEmpty) return null;
+
+    if (result.docs.length > 1) {
+      throw StateError('Multiple user profiles were found for this account.');
+    }
+
+    return result.docs.first;
+  }
+
+  Future<void> updateUserDetails(
+    String userId,
+    Map<String, dynamic> updates,
+  ) async {
+    if (updates.isEmpty) {
+      throw ArgumentError('No profile changes were provided.');
+    }
+
+    final invalidFields = updates.keys
+        .where((key) => !editableProfileFields.contains(key))
+        .toList();
+
+    if (invalidFields.isNotEmpty) {
+      throw ArgumentError(
+        'These profile fields cannot be changed: '
+        '${invalidFields.join(', ')}',
+      );
+    }
+
+    final document = await getUserDetails(userId);
+
+    if (document == null || !document.exists) {
+      throw StateError('Your user profile could not be found.');
+    }
+
+    await document.reference.update({
+      ...updates,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+}
+
+class AuthController extends GetxController {
+  final Rx<UserModel> myUser = UserModel().obs;
+  final RxBool isUserLoading = false.obs;
+  final RxString userProfileError = ''.obs;
+
+  final UserRepository _userRepository = UserRepository();
+
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _userSubscription;
+
+  void getUserData() {
+    final user = FirebaseAuth.instance.currentUser;
+
+    _userSubscription?.cancel();
+    _userSubscription = null;
+
+    if (user == null) {
+      myUser.value = UserModel();
+      isUserLoading.value = false;
+      userProfileError.value = 'You are not signed in.';
+      return;
+    }
+
+    isUserLoading.value = true;
+    userProfileError.value = '';
+
+    _userSubscription = FirebaseFirestore.instance
+        .collection('users')
+        .where('id', isEqualTo: user.uid)
+        .limit(2)
+        .snapshots()
+        .listen(
+          (event) {
+            if (event.docs.length > 1) {
+              myUser.value = UserModel();
+              userProfileError.value =
+                  'Multiple profiles were found for this account.';
+              isUserLoading.value = false;
+              return;
+            }
+
+            if (event.docs.isEmpty) {
+              myUser.value = UserModel();
+              userProfileError.value =
+                  'Your account profile could not be found.';
+              isUserLoading.value = false;
+              return;
+            }
+
+            myUser.value = UserModel.fromJson(event.docs.first.data());
+
+            userProfileError.value = '';
+            isUserLoading.value = false;
+          },
+          onError: (Object error) {
+            userProfileError.value =
+                'Unable to load your account information. Check your connection and retry.';
+            isUserLoading.value = false;
+          },
+        );
+  }
+
+  Future<void> updateAccountInformation({
+    required String firstName,
+    required String lastName,
+    required String phone,
+    required String country,
+  }) async {
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      throw StateError('You must be signed in to update your profile.');
+    }
+
+    if (firstName.trim().isEmpty) {
+      throw ArgumentError('First name cannot be empty.');
+    }
+
+    if (country.trim().isEmpty) {
+      throw ArgumentError('Please select your country.');
+    }
+
+    await _userRepository.updateUserDetails(user.uid, {
+      'firstName': firstName.trim(),
+      'lastName': lastName.trim(),
+      'phone': phone.trim().isEmpty ? null : phone.trim(),
+      'country': country.trim(),
+    });
+
+    // The Firestore snapshots subscription refreshes myUser automatically.
+  }
+
+  @override
+  void onClose() {
+    _userSubscription?.cancel();
+    super.onClose();
+  }
+}
+
+
+========== lib\screens\mobile\mobile_auth\mobile_sign_up_screen.dart ==========
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl_phone_number_input/intl_phone_number_input.dart';
+import '../../../auth/auth_checker_logic.dart';
+import '../../../services/dg_ui_text.dart';
+import '../../../services/auth_profile_service.dart';
+import '../../../services/auth_provider_service.dart';
+import '../../../services/signup_email_availability_service.dart';
+import '../../../services/country_names.dart';
+import '../../../services/password_strength_service.dart';
+import '../../../widgets/deglitch_brand.dart';
+import 'auth_components.dart';
+import 'mobile_otp_verification_screen.dart';
+import 'auth_copy.dart';
+
+class MobileSignUpScreen extends StatefulWidget {
+  const MobileSignUpScreen({super.key});
+
+  @override
+  State<MobileSignUpScreen> createState() => _MobileSignUpScreenState();
+}
+
+class _MobileSignUpScreenState extends State<MobileSignUpScreen> {
+  final _formKey = GlobalKey<FormState>();
+
+  // Personal information
+  final _firstNameController = TextEditingController();
+  final _lastNameController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _regionController = TextEditingController();
+
+  // Authentication
+  final _passwordController = TextEditingController();
+  final _confirmController = TextEditingController();
+
+  // Location
+  String? _selectedCountry;
+  String? _selectedCountryCode;
+  String? _normalizedPhoneNumber;
+  bool _isPhoneValid = false;
+  static const String _defaultPhoneCountryIso = 'CN';
+
+  // UI states
+  bool _showPassword = false;
+  bool _showConfirm = false;
+  bool _acceptedTerms = false;
+  bool _acceptedPhoneVerification = false;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedCountryCode = _defaultPhoneCountryIso;
+    _selectedCountry = countryNameForIsoCode(_defaultPhoneCountryIso);
+    _passwordController.addListener(_onPasswordFieldsChanged);
+    _confirmController.addListener(_onPasswordFieldsChanged);
+  }
+
+  void _onPasswordFieldsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _passwordController.removeListener(_onPasswordFieldsChanged);
+    _confirmController.removeListener(_onPasswordFieldsChanged);
+    _firstNameController.dispose();
+    _lastNameController.dispose();
+    _emailController.dispose();
+    _phoneController.dispose();
+    _regionController.dispose();
+    _passwordController.dispose();
+    _confirmController.dispose();
+
+    super.dispose();
+  }
+
+  // ---------------------------------------------------------
+  // VALIDATION
+  // ---------------------------------------------------------
+
+  String? _validateFirstName(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return authText(context, 'enterName');
+    }
+    return null;
+  }
+
+  String? _validateLastName(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return authText(context, 'enterName');
+    }
+    return null;
+  }
+
+  String? _validateEmail(String? value) {
+    final email = value?.trim() ?? '';
+
+    if (email.isEmpty) {
+      return authText(context, 'enterEmail');
+    }
+
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
+      return authText(context, 'invalidEmail');
+    }
+
+    return null;
+  }
+
+  String? _validatePhone(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'Enter your phone number.';
+    }
+    final e164 = _normalizedPhoneNumber ?? '';
+    if (!_isPhoneValid || !RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(e164)) {
+      return 'Enter a valid phone number for the selected country.';
+    }
+    return null;
+  }
+
+  DgPasswordStrength get _passwordStrength =>
+      DgPasswordStrength.evaluate(_passwordController.text);
+
+  String? _validatePassword(String? value) {
+    final password = value ?? '';
+    final strength = DgPasswordStrength.evaluate(password);
+    if (password.isEmpty) return authText(context, 'enterPassword');
+    if (!strength.hasMinLength) return 'Use at least 12 characters.';
+    if (!strength.hasUppercase) return 'Include at least one uppercase letter.';
+    if (!strength.hasLowercase) return 'Include at least one lowercase letter.';
+    if (!strength.hasNumber) return 'Include at least one number.';
+    if (!strength.hasSpecialCharacter)
+      return 'Include at least one special character.';
+    return null;
+  }
+
+  bool get _hasMinLength => _passwordStrength.hasMinLength;
+  bool get _hasUpper => _passwordStrength.hasUppercase;
+  bool get _hasLower => _passwordStrength.hasLowercase;
+  bool get _hasNumber => _passwordStrength.hasNumber;
+  bool get _hasSpecial => _passwordStrength.hasSpecialCharacter;
+  int get _passwordStrengthScore => _passwordStrength.score;
+
+  String? _validateConfirm(String? value) {
+    if (value == null || value.isEmpty) {
+      return authText(context, 'enterPassword');
+    }
+
+    if (value != _passwordController.text) {
+      return authText(context, 'passwordsDoNotMatch');
+    }
+
+    return null;
+  }
+
+  // ---------------------------------------------------------
+  // INTERNATIONAL PHONE AND COUNTRY SELECTION
+  // ---------------------------------------------------------
+
+  void _handlePhoneNumberChanged(PhoneNumber number) {
+    final iso = number.isoCode?.trim().toUpperCase();
+    final phone = number.phoneNumber?.trim();
+    final normalized = phone?.replaceAll(RegExp(r'[\s()-]'), '');
+    if (!mounted) return;
+    setState(() {
+      if (iso != null && iso.isNotEmpty) {
+        _selectedCountryCode = iso;
+        _selectedCountry = countryNameForIsoCode(iso) ?? iso;
+      }
+      _normalizedPhoneNumber = normalized;
+    });
+  }
+
+  Widget _buildInternationalPhoneInput() {
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(15),
+      borderSide: const BorderSide(color: Color(0xFFDCEEFF), width: 1.2),
+    );
+    return InternationalPhoneNumberInput(
+      initialValue: PhoneNumber(isoCode: _defaultPhoneCountryIso),
+      textFieldController: _phoneController,
+      onInputChanged: _handlePhoneNumberChanged,
+      onInputValidated: (valid) {
+        if (mounted && _isPhoneValid != valid) {
+          setState(() => _isPhoneValid = valid);
+        }
+      },
+      selectorConfig: SelectorConfig(
+        selectorType: PhoneInputSelectorType.BOTTOM_SHEET,
+        showFlags: true,
+        useEmoji: true,
+        setSelectorButtonAsPrefixIcon: true,
+        useBottomSheetSafeArea: true,
+      ),
+      countrySelectorScrollControlled: true,
+      locale: Localizations.localeOf(context).languageCode,
+      formatInput: true,
+      autoValidateMode: AutovalidateMode.onUserInteraction,
+      keyboardType: TextInputType.phone,
+      keyboardAction: TextInputAction.next,
+      textStyle: const TextStyle(
+        color: Color(0xFF183A66),
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+      ),
+      selectorTextStyle: const TextStyle(
+        color: Color(0xFF3679B9),
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+      ),
+      inputDecoration: InputDecoration(
+        hintText: 'Phone number',
+        hintStyle: const TextStyle(color: Color(0xFF85A1BF), fontSize: 13),
+        filled: true,
+        fillColor: Colors.white.withValues(alpha: 0.9),
+        contentPadding: const EdgeInsets.symmetric(
+          vertical: 17,
+          horizontal: 15,
+        ),
+        border: border,
+        enabledBorder: border,
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: const BorderSide(color: deglitchBlue, width: 1.5),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: const BorderSide(color: Color(0xFFE56A78)),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(15),
+          borderSide: const BorderSide(color: Color(0xFFE56A78), width: 1.3),
+        ),
+      ),
+      validator: _validatePhone,
+      errorMessage: 'Invalid phone number',
+      maxLength: 20,
+    );
+  }
+
+  Widget _passwordCriterion(String label, bool satisfied) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(
+        satisfied ? Icons.check_circle_rounded : Icons.circle_outlined,
+        size: 13,
+        color: satisfied ? const Color(0xFF10A879) : const Color(0xFF9AB0C7),
+      ),
+      const SizedBox(width: 4),
+      DgText(
+        label,
+        style: TextStyle(
+          color: satisfied ? const Color(0xFF267A66) : const Color(0xFF7193B7),
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ],
+  );
+
+  Widget _buildPasswordStrength() {
+    final score = _passwordStrengthScore;
+    final hasPassword = _passwordController.text.isNotEmpty;
+    final label = !hasPassword
+        ? 'Start typing to check password strength'
+        : score <= 2
+        ? 'Weak password'
+        : score <= 4
+        ? 'Getting stronger'
+        : 'Strong password';
+    final color = score <= 2
+        ? const Color(0xFFE45C66)
+        : score <= 4
+        ? const Color(0xFFE9A23B)
+        : const Color(0xFF10A879);
+
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFDCEBFA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const DgText(
+            'Password strength',
+            style: TextStyle(
+              color: Color(0xFF12447F),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          DgText(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: LinearProgressIndicator(
+              value: score / 5,
+              minHeight: 6,
+              backgroundColor: const Color(0xFFE9F1F9),
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 7,
+            children: [
+              _passwordCriterion('12+ characters', _hasMinLength),
+              _passwordCriterion('Uppercase', _hasUpper),
+              _passwordCriterion('Lowercase', _hasLower),
+              _passwordCriterion('Number', _hasNumber),
+              _passwordCriterion('Special character', _hasSpecial),
+              _passwordCriterion(
+                'Passwords match',
+                _confirmController.text.isNotEmpty &&
+                    _confirmController.text == _passwordController.text,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------
+  // REGISTRATION
+  // ---------------------------------------------------------
+
+  Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
+    if (_loading) return;
+
+    // Check a syntactically valid email before validating the rest of the form.
+    // This gives an existing account an immediate, useful rejection and, most
+    // importantly, happens before we open OTP or ask Firebase to send an SMS.
+    final emailError = _validateEmail(_emailController.text);
+    if (emailError != null) {
+      showAuthMessage(context, emailError);
+      return;
+    }
+
+    setState(() => _loading = true);
+    AuthRouterGuard.setAuthenticationInProgress(true);
+
+    try {
+      final normalizedEmail = _emailController.text.trim().toLowerCase();
+      _emailController.text = normalizedEmail;
+
+      // Firestore rules intentionally prevent unauthenticated clients from
+      // querying other users. The trusted Admin-SDK endpoint checks both the
+      // Auth directory and users collection before OTP is opened.
+      final emailAvailable = await SignupEmailAvailabilityService.instance
+          .isEmailAvailable(normalizedEmail);
+      if (!mounted) return;
+      if (!emailAvailable) {
+        showAuthMessage(
+          context,
+          'An account with this email already exists. Please sign in instead.',
+        );
+        return;
+      }
+
+      // Only validate the remaining fields after confirming that the email is
+      // available. No SMS is requested until every validation below succeeds.
+      if (!_formKey.currentState!.validate()) return;
+
+      if (!_acceptedTerms) {
+        showAuthMessage(context, authText(context, 'mustAcceptTerms'));
+        return;
+      }
+      if (!_acceptedPhoneVerification) {
+        showAuthMessage(
+          context,
+          'Please consent to phone verification before we send an SMS code.',
+        );
+        return;
+      }
+
+      final e164Phone = _normalizedPhoneNumber;
+      if (e164Phone == null || e164Phone.isEmpty) {
+        showAuthMessage(
+          context,
+          'Enter a valid phone number before continuing.',
+        );
+        return;
+      }
+
+      // Only after the email preflight succeeds do we open the OTP screen.
+      final phoneResult = await Navigator.of(context).push<UserCredential>(
+        MaterialPageRoute(
+          builder: (_) => MobileOtpVerificationScreen(phoneNumber: e164Phone),
+        ),
+      );
+      if (!mounted || phoneResult == null) return;
+
+      // Attach email/password to the phone-authenticated Firebase UID. This
+      // keeps all providers and DēGlitch Firestore data on the same identity.
+      final phoneUser = phoneResult.user;
+      if (phoneUser == null) {
+        throw StateError('Phone verification did not return a Firebase user.');
+      }
+
+      debugPrint('STEP 1: Phone number verified by Firebase.');
+      final emailCredential = EmailAuthProvider.credential(
+        email: normalizedEmail,
+        password: _passwordController.text,
+      );
+
+      User verifiedUser;
+      try {
+        final linked = await phoneUser.linkWithCredential(emailCredential);
+        verifiedUser = linked.user ?? phoneUser;
+      } catch (_) {
+        // Do not leave a new phone-only Firebase account behind when the
+        // email provider could not be attached. Never delete an older account.
+        if (phoneResult.additionalUserInfo?.isNewUser == true) {
+          try {
+            await phoneUser.delete();
+          } catch (deleteError) {
+            debugPrint(
+              'Unable to roll back incomplete auth account: $deleteError',
+            );
+            await FirebaseAuth.instance.signOut();
+          }
+        } else {
+          // A phone number that already belongs to an account must not leave
+          // the user signed in after a failed sign-up/linking attempt.
+          await FirebaseAuth.instance.signOut();
+        }
+        rethrow;
+      }
+
+      final fullName =
+          '${_firstNameController.text.trim()} '
+          '${_lastNameController.text.trim()}';
+      await verifiedUser.updateDisplayName(fullName);
+
+      await AuthProfileService.instance.ensureProfile(
+        verifiedUser,
+        firstName: _firstNameController.text.trim(),
+        lastName: _lastNameController.text.trim(),
+        phone: e164Phone,
+        country: _selectedCountry,
+        countryCode: _selectedCountryCode,
+        region: _regionController.text.trim(),
+        phoneVerified: true,
+        acceptedTerms: true,
+        acceptedPhoneVerification: true,
+      );
+      debugPrint('STEP 3: UID-scoped Firestore profile successfully created.');
+      AuthRoleService.invalidate(verifiedUser.uid);
+
+      if (!mounted) return;
+
+      // 4. Navigate through the authentication checker.
+      showAuthMessage(context, authText(context, 'accountCreated'));
+
+      context.go(AuthCheckerRoutes.entry);
+    } on SignupEmailAvailabilityException catch (error) {
+      debugPrint('EMAIL PREFLIGHT ERROR: ${error.message}');
+      if (mounted) showAuthMessage(context, error.message);
+    } on FirebaseAuthException catch (error) {
+      debugPrint('AUTH ERROR: ${error.code}');
+      debugPrint('AUTH MESSAGE: ${error.message}');
+
+      if (!mounted) return;
+
+      final details = (error.message ?? '').toLowerCase();
+
+      if (details.contains('trust anchor') ||
+          details.contains('certpathvalidatorexception')) {
+        showAuthMessage(
+          context,
+          'Unable to establish a secure connection to Firebase. '
+          'Please check your internet connection, device date and time, '
+          'and try again.',
+        );
+      } else {
+        showAuthMessage(context, authErrorText(context, error.code));
+      }
+    } on FirebaseException catch (error) {
+      debugPrint('FIREBASE ERROR: ${error.code} - ${error.message}');
+
+      if (mounted) {
+        showAuthMessage(
+          context,
+          'Database error: ${error.message ?? error.code}',
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('REGISTRATION ERROR: $error');
+      debugPrintStack(stackTrace: stackTrace);
+
+      if (mounted) {
+        showAuthMessage(context, authText(context, 'genericAuthError'));
+      }
+    } finally {
+      AuthRouterGuard.setAuthenticationInProgress(false);
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  Future<void> _signInWithGoogle() =>
+      _signInWithSocial(AuthProviderService.signInWithGoogle);
+
+  Future<void> _signInWithApple() =>
+      _signInWithSocial(AuthProviderService.signInWithApple);
+
+  Future<void> _signInWithSocial(
+    Future<UserCredential> Function() signIn,
+  ) async {
+    if (_loading) return;
+    if (!_acceptedTerms) {
+      showAuthMessage(context, authText(context, 'mustAcceptTerms'));
+      return;
+    }
+
+    setState(() => _loading = true);
+    AuthRouterGuard.setAuthenticationInProgress(true);
+    try {
+      final result = await signIn();
+      final user = result.user;
+      if (user == null) throw StateError('The provider returned no user.');
+
+      // A social provider can return an existing Firebase identity from the
+      // sign-up screen. Do not treat that as a new registration or touch its
+      // existing DēGlitch profile here; ask the user to use Sign In instead.
+      if (result.additionalUserInfo?.isNewUser == false) {
+        await FirebaseAuth.instance.signOut();
+        if (mounted) {
+          showAuthMessage(context, authText(context, 'emailInUse'));
+        }
+        return;
+      }
+
+      await AuthProfileService.instance.ensureProfile(
+        user,
+        firstName: _firstNameController.text.trim(),
+        lastName: _lastNameController.text.trim(),
+        acceptedTerms: true,
+        country: _selectedCountry,
+        countryCode: _selectedCountryCode,
+        region: _regionController.text.trim(),
+      );
+      AuthRoleService.invalidate(user.uid);
+      if (!mounted) return;
+      context.go(AuthCheckerRoutes.entry);
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      if (error.code == 'popup-closed-by-user' ||
+          error.code == 'web-context-cancelled' ||
+          error.code == 'cancelled-popup-request' ||
+          error.code == 'canceled') {
+        return;
+      }
+      showAuthMessage(context, authErrorText(context, error.code));
+    } catch (error) {
+      debugPrint('SOCIAL SIGN-UP ERROR: $error');
+      if (mounted) {
+        showAuthMessage(context, authText(context, 'genericAuthError'));
+      }
+    } finally {
+      AuthRouterGuard.setAuthenticationInProgress(false);
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  // ---------------------------------------------------------
+  // SIGN-UP SCREEN
+  // ---------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    return AuthShell(
+      child: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const AuthBrandHeader(),
+
+            const SizedBox(height: 20),
+
+            AuthTitle(title: authText(context, 'createAccount')),
+
+            const SizedBox(height: 21),
+
+            // FIRST NAME
+            AuthTextField(
+              controller: _firstNameController,
+              hint: 'First name',
+              icon: Icons.person_outline_rounded,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.givenName],
+              validator: _validateFirstName,
+            ),
+
+            const SizedBox(height: 11),
+
+            // LAST NAME
+            AuthTextField(
+              controller: _lastNameController,
+              hint: 'Last name',
+              icon: Icons.person_outline_rounded,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.familyName],
+              validator: _validateLastName,
+            ),
+
+            const SizedBox(height: 11),
+
+            // EMAIL
+            AuthTextField(
+              controller: _emailController,
+              hint: authText(context, 'email'),
+              icon: Icons.mail_outline_rounded,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.email],
+              validator: _validateEmail,
+            ),
+
+            const SizedBox(height: 11),
+
+            // PHONE + COUNTRY. The integrated country selector keeps the
+            // ISO country, calling code and E.164 phone number synchronized.
+            _buildInternationalPhoneInput(),
+
+            const SizedBox(height: 11),
+
+            // REGION (OPTIONAL)
+            AuthTextField(
+              controller: _regionController,
+              hint: 'State / Province / Region (Optional)',
+              icon: Icons.location_on_outlined,
+              textInputAction: TextInputAction.next,
+            ),
+
+            const SizedBox(height: 11),
+
+            // PASSWORD
+            AuthTextField(
+              controller: _passwordController,
+              hint: authText(context, 'password'),
+              icon: Icons.lock_outline_rounded,
+              obscureText: !_showPassword,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.newPassword],
+              validator: _validatePassword,
+              suffixIcon: IconButton(
+                onPressed: () {
+                  setState(() {
+                    _showPassword = !_showPassword;
+                  });
+                },
+                icon: Icon(
+                  _showPassword
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  color: const Color(0xFF6C8EAF),
+                  size: 19,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            // Same five-rule strength policy used by Change Password.
+            _buildPasswordStrength(),
+
+            const SizedBox(height: 11),
+
+            // CONFIRM PASSWORD
+            AuthTextField(
+              controller: _confirmController,
+              hint: authText(context, 'confirmPassword'),
+              icon: Icons.verified_user_outlined,
+              obscureText: !_showConfirm,
+              textInputAction: TextInputAction.done,
+              validator: _validateConfirm,
+              suffixIcon: IconButton(
+                onPressed: () {
+                  setState(() {
+                    _showConfirm = !_showConfirm;
+                  });
+                },
+                icon: Icon(
+                  _showConfirm
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  color: const Color(0xFF6C8EAF),
+                  size: 19,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 9),
+
+            // TERMS AND CONDITIONS
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 32,
+                  height: 35,
+                  child: Checkbox(
+                    value: _acceptedTerms,
+                    onChanged: _loading
+                        ? null
+                        : (value) {
+                            setState(() {
+                              _acceptedTerms = value ?? false;
+                            });
+                          },
+                    activeColor: deglitchBlue,
+                    checkColor: Colors.white,
+                    fillColor: WidgetStateProperty.resolveWith<Color?>(
+                      (states) => states.contains(WidgetState.selected)
+                          ? deglitchBlue
+                          : Colors.white,
+                    ),
+                    side: const BorderSide(
+                      color: Color(0xFFB8DDF7),
+                      width: 1.2,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(width: 6),
+
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: DgText(
+                      authText(context, 'agreeTerms'),
+                      style: const TextStyle(
+                        color: Color(0xFF6986A7),
+                        fontSize: 11.5,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 5),
+
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 32,
+                  height: 35,
+                  child: Checkbox(
+                    value: _acceptedPhoneVerification,
+                    onChanged: _loading
+                        ? null
+                        : (value) => setState(
+                            () => _acceptedPhoneVerification = value ?? false,
+                          ),
+                    activeColor: deglitchBlue,
+                    checkColor: Colors.white,
+                    fillColor: WidgetStateProperty.resolveWith<Color?>(
+                      (states) => states.contains(WidgetState.selected)
+                          ? deglitchBlue
+                          : Colors.white,
+                    ),
+                    side: const BorderSide(
+                      color: Color(0xFFB8DDF7),
+                      width: 1.2,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: DgText(
+                      'I consent to Firebase/Google processing my phone number for SMS verification and abuse prevention.',
+                      style: TextStyle(
+                        color: Color(0xFF6986A7),
+                        fontSize: 11.5,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 8),
+
+            // SIGN UP
+            AuthPrimaryButton(
+              label: authText(context, _loading ? 'creatingAccount' : 'signUp'),
+              onPressed: _submit,
+              loading: _loading,
+            ),
+
+            const SizedBox(height: 21),
+
+            AuthSocialButtons(
+              onGooglePressed: _signInWithGoogle,
+              onApplePressed: _signInWithApple,
+              showGoogle: AuthProviderService.googleSignInEnabled,
+              showApple: true,
+              enabled: !_loading,
+            ),
+
+            const SizedBox(height: 13),
+
+            // SIGN IN
+            AuthFooterLink(
+              lead: authText(context, 'alreadyHaveAccount'),
+              action: authText(context, 'signIn'),
+              onTap: () => context.go('/sign-in'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

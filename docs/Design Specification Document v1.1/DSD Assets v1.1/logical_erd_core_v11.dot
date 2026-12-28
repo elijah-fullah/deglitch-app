@@ -1,0 +1,18 @@
+digraph ERDCore {
+ graph [rankdir=TB, bgcolor="white", pad="0.3", nodesep="0.45", ranksep="0.7", labelloc="t", label="Logical ER model — profile, endpoint, session and diagnostics", fontsize=20, fontname="Arial"];
+ node [shape=record, style="rounded,filled", fillcolor="#eef4fb", color="#36516b", fontname="Arial", fontsize=11, margin="0.12,0.08"];
+ edge [color="#34495e", fontname="Arial", fontsize=9, arrowsize=0.8];
+ PROFILE [label="{CONNECTION_PROFILE|PK profile_id\lformat_id\llabel\llifecycle_state\ld2_handle_ref (opaque)\lcreated_at, updated_at\l}"];
+ ENDPOINT [label="{ENDPOINT|PK endpoint_id\lsource_id\lauthorization_state\lmapping_state\lFK profile_id (0..1 active)\lmapping_version\l}"];
+ SESSION [label="{CONNECTION_SESSION|PK session_id\lFK profile_id\lFK endpoint_id (optional)\lstarted_at, ended_at\loutcome, adapter_mode\l}"];
+ OBS [label="{NETWORK_OBSERVATION|PK observation_id\lFK endpoint_id (optional)\lmetric_name, value, unit\lsource_type, method_id\lobserved_at, availability\l}"];
+ DRUN [label="{DIAGNOSTIC_RUN|PK diagnostic_id\lFK session_id (optional)\lrequested_at, completed_at\lstatus, platform_id, build_id\l}"];
+ DRES [label="{DIAGNOSTIC_RESULT|PK result_id\lFK diagnostic_id\lcheck_id, outcome\lvalue, unit, source, method\l}"];
+ SETTINGS [label="{APP_SETTINGS|PK setting_key\lvalue_type, value\lupdated_at, scope_id (optional)\lAllowlisted non-secret values only\l}"];
+ PROFILE -> ENDPOINT [label="0..1 active profile per endpoint; profile may map to 0..* endpoints only if approved",dir=both];
+ PROFILE -> SESSION [label="1 profile : 0..* sessions",dir=both];
+ ENDPOINT -> SESSION [label="0..1 endpoint per session",dir=both];
+ SESSION -> DRUN [label="0..* diagnostic runs",dir=both];
+ DRUN -> DRES [label="1 run : 0..* results",dir=both];
+ ENDPOINT -> OBS [label="0..* observations",dir=both];
+}

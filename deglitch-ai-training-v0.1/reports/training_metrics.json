@@ -1,0 +1,26 @@
+{
+  "experiment": "activity_aware_suitability_synthetic_smoke_test",
+  "trained_at_utc": "2026-11-17T05:06:39.450873+00:00",
+  "rows_total": 12000,
+  "rows_train": 9600,
+  "rows_test": 2400,
+  "features": [
+    "latency_ms",
+    "packet_loss_pct",
+    "jitter_ms",
+    "server_load_pct",
+    "available_bandwidth_mbps",
+    "historical_quality_24h",
+    "activity"
+  ],
+  "target": "simulated_reference_suitability_score",
+  "model": "RandomForestRegressor(n_estimators=120,max_depth=12,min_samples_leaf=4)",
+  "metrics": {
+    "mae_score_points": 2.873325657617746,
+    "rmse_score_points": 3.666748601157144,
+    "r2": 0.9322182188651561
+  },
+  "provenance": "synthetic simulator output; no live D\u0113Glitch telemetry",
+  "interpretation": "Pipeline smoke-test only. Metrics measure approximation of the synthetic reference scoring function, not real connection quality or production recommendation accuracy.",
+  "production_approval": false
+}

@@ -1,0 +1,157 @@
+name: DeGlitch Windows Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Prepare safe Windows release build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          # Do not bundle shared development WireGuard profiles in a public build.
+          $pubspecPath = 'pubspec.yaml'
+          $pubspec = [System.IO.File]::ReadAllText((Resolve-Path $pubspecPath))
+          $assetPattern = '(?m)^[ \t]*-[ \t]*assets/wireguard/dev/[ \t]*\r?\n'
+          if ($pubspec -match 'assets/wireguard/dev/') {
+            $safePubspec = [regex]::Replace($pubspec, $assetPattern, '')
+            if ($safePubspec -eq $pubspec) {
+              throw 'Could not remove assets/wireguard/dev from pubspec.yaml.'
+            }
+            [System.IO.File]::WriteAllText(
+              (Resolve-Path $pubspecPath),
+              $safePubspec,
+              [System.Text.UTF8Encoding]::new($false)
+            )
+          } else {
+            Write-Host 'WireGuard development assets are not listed in pubspec.yaml.'
+          }
+
+          # The cached firebase_core Windows CMake file requested Firebase C++ 14.2.0,
+          # whose download returned HTTP 404 on the previous build. Use the current
+          # official 14.3.0 C++ SDK release instead.
+          $packageConfigPath = '.dart_tool/package_config.json'
+          if (!(Test-Path $packageConfigPath)) {
+            throw 'Dart package_config.json is missing after flutter pub get.'
+          }
+          $packageConfig = Get-Content $packageConfigPath -Raw | ConvertFrom-Json
+          $firebasePackage = $packageConfig.packages |
+            Where-Object { $_.name -eq 'firebase_core' } |
+            Select-Object -First 1
+          if (!$firebasePackage) {
+            throw 'firebase_core was not found in package_config.json.'
+          }
+          $dartToolUri = [Uri]::new(((Resolve-Path '.dart_tool').Path.TrimEnd('\') + '\'))
+          $firebaseRootUri = [Uri]::new($dartToolUri, [string]$firebasePackage.rootUri)
+          $firebaseCmake = Join-Path $firebaseRootUri.LocalPath 'windows\CMakeLists.txt'
+          if (!(Test-Path $firebaseCmake)) {
+            throw "firebase_core CMakeLists.txt was not found: $firebaseCmake"
+          }
+          $cmakeText = [System.IO.File]::ReadAllText($firebaseCmake)
+          $updatedCmake = [regex]::Replace(
+            $cmakeText,
+            'set\(FIREBASE_SDK_VERSION\s+"[^"]+"\)',
+            'set(FIREBASE_SDK_VERSION "14.3.0")'
+          )
+          if ($updatedCmake -eq $cmakeText -and $cmakeText -notmatch 'set\(FIREBASE_SDK_VERSION\s+"14\.3\.0"\)') {
+            throw 'Could not identify FIREBASE_SDK_VERSION in firebase_core CMakeLists.txt.'
+          }
+          [System.IO.File]::WriteAllText(
+            $firebaseCmake,
+            $updatedCmake,
+            [System.Text.UTF8Encoding]::new($false)
+          )
+          Write-Host "Firebase C++ SDK configured through: $firebaseCmake"
+
+      - name: Prepare Rive Native Windows libraries
+        run: dart run rive_native:setup --verbose --clean --platform windows
+
+      - name: Verify Rive Native Windows library
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $riveLibrary = 'windows/flutter/ephemeral/.plugin_symlinks/rive_native/windows/bin/lib/release/rive_native.lib'
+          if (!(Test-Path $riveLibrary)) {
+            throw "Rive Native setup did not produce the required Windows library: $riveLibrary"
+          }
+          Write-Host "Rive Native library is ready: $riveLibrary"
+
+      - name: Build Windows x64 release
+        run: flutter build windows --release
+
+      - name: Validate and package Windows app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $releaseDir = 'build/windows/x64/runner/Release'
+          $exe = Join-Path $releaseDir 'de_glitch.exe'
+          $dataDir = Join-Path $releaseDir 'data'
+
+          if (!(Test-Path $exe)) { throw 'Build output is missing de_glitch.exe.' }
+          if (!(Test-Path $dataDir)) { throw 'Build output is missing the Flutter data directory.' }
+
+          $forbidden = Get-ChildItem $releaseDir -Recurse -File | Where-Object {
+            $_.Name -match '(?i)(\.conf$|\.key$|\.pem$|\.ppk$|\.p12$|\.pfx$|\.p8$|\.env($|\.)|service.?account|firebase-adminsdk)'
+          }
+          if ($forbidden) {
+            $forbidden | ForEach-Object { Write-Host $_.FullName }
+            throw 'Sensitive configuration material was found in the release output.'
+          }
+
+          $zipProfiles = Get-ChildItem (Join-Path $dataDir 'flutter_assets') -Recurse -File -Filter '*.conf' -ErrorAction SilentlyContinue
+          if ($zipProfiles) { throw 'A WireGuard .conf profile was bundled in the release.' }
+
+          $version = '1.0.0'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          }
+          New-Item -ItemType Directory -Force -Path 'dist' | Out-Null
+          $zipName = "DeGlitch-Windows-$version-x64.zip"
+          $zipPath = Join-Path 'dist' $zipName
+          Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath $zipPath -Force
+          "DEGLITCH_ZIP=$zipPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Created $zipPath"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeGlitch-Windows-${{ github.ref_name }}-x64
+          path: dist/DeGlitch-Windows-*-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DeGlitch Windows Preview ${{ github.ref_name }}
+          body: |
+            Windows x64 portable preview build of DeGlitch.
+
+            Download and extract the ZIP, then run `de_glitch.exe`.
+
+            **Preview limitation:** release builds currently disable bundled development WireGuard credentials. Authenticated per-install VPN profile provisioning must be implemented before this build can provide working VPN connections.
+          files: dist/DeGlitch-Windows-*-x64.zip
+          draft: false
+          prerelease: true

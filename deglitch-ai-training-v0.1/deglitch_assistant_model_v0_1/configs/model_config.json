@@ -1,0 +1,20 @@
+{
+  "model_id": "google/gemma-4-E2B-it",
+  "model_family": "Gemma 4 E2B instruction-tuned",
+  "task": "D\u0113Glitch network and cybersecurity conversational assistance",
+  "training_method": "QLoRA supervised fine-tuning",
+  "quantization": "4-bit NF4 with double quantization",
+  "lora_rank": 32,
+  "lora_alpha": 32,
+  "lora_dropout": 0.0,
+  "max_sequence_length": 2048,
+  "max_new_tokens": 512,
+  "seed": 42,
+  "do_not_upload_to_hub": true,
+  "production_approved": false,
+  "training_data_file": "data/train.v0_2.candidate.jsonl",
+  "evaluation_data_file": "data/eval.v0_2.candidate.jsonl",
+  "minimum_approved_train_examples": 100,
+  "minimum_approved_eval_examples": 30,
+  "inference_deployment": "shared_cloud_only"
+}

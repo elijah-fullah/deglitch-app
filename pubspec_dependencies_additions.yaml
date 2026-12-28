@@ -1,0 +1,9 @@
+# Merge these entries under the existing top-level dependencies: section.
+# Keep all existing dependencies unchanged.
+firebase_auth_providers_dart: ^0.7.0
+
+# The local wrapper keeps Linux platform adapters transitive. This allows
+# official native firebase_auth/cloud_firestore plugins to remain selected
+# on Windows and macOS.
+de_glitch_linux_firebase:
+  path: packages/de_glitch_linux_firebase

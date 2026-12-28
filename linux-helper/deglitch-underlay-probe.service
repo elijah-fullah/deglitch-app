@@ -1,0 +1,30 @@
+[Unit]
+Description=DēGlitch restricted physical-underlay probe broker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=deglitch
+RuntimeDirectory=deglitch-underlay-probe
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 /usr/local/lib/deglitch/deglitch-underlay-probe.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ReadWritePaths=/run
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+
+[Install]
+WantedBy=multi-user.target

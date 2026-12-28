@@ -1,0 +1,14 @@
+name: de_glitch_linux_firebase
+description: Linux-only transitive FlutterFire platform adapters for DēGlitch.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+  flutter: '>=3.44.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  firebase_auth_dart_platform: ^0.3.0
+  cloud_firestore_dart_platform: ^0.3.1
