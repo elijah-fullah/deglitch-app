@@ -4,7 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:firebase_auth_providers_dart/firebase_auth_providers_dart.dart'
-as desktop_oauth;
+    as desktop_oauth;
 
 import '../config/google_desktop_oauth.dart';
 
@@ -29,15 +29,19 @@ class AuthProviderService {
 
   /// Google is enabled on web, Android and supported desktop platforms.
   /// iOS remains disabled as in the current rollout.
+
   static bool get googleSignInEnabled {
     if (kIsWeb) return true;
 
     switch (defaultTargetPlatform) {
       case TargetPlatform.android:
+        return true;
+
       case TargetPlatform.windows:
       case TargetPlatform.macOS:
       case TargetPlatform.linux:
-        return true;
+        return GoogleDesktopOAuth.isConfigured;
+
       case TargetPlatform.iOS:
       case TargetPlatform.fuchsia:
         return false;
@@ -174,7 +178,7 @@ class AuthProviderService {
       }
 
       final credential = GoogleAuthProvider.credential(idToken: idToken);
-      return FirebaseAuth.instance.signInWithCredential(credential);
+      return await FirebaseAuth.instance.signInWithCredential(credential);
     } on GoogleSignInException catch (error) {
       if (error.code == GoogleSignInExceptionCode.canceled) {
         throw FirebaseAuthException(
