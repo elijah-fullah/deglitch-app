@@ -142,7 +142,6 @@ id_ed25519*
 
 
 # Private local OAuth configuration
-/lib/config/google_desktop_oauth.dart
 
 # Environment files and credentials
 .env
